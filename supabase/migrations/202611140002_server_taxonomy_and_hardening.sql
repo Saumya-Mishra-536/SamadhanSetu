@@ -20,7 +20,7 @@ create policy taxonomy_read_authenticated on public.service_taxonomy for select 
 insert into public.service_taxonomy
 (category_id,subcategory_id,category_en,category_hi,subcategory_en,subcategory_hi,keywords,jurisdiction_hint)
 values
-('welfare','pension','Welfare and Government Schemes','कल्याण और सरकारी योजनाएँ','Pension','पेंशन',array['pension','old age pension','widow pension','वृद्धावस्था पेंशन','विधवा पेंशन'],'Confirm scheme and state/central jurisdiction on the official scheme source'),
+('welfare','pension','Welfare and Government Schemes','कल्याण और सरकारी योजनाएँ','Pension','पेंशन',array['pension','पेंशन','old age pension','widow pension','वृद्धावस्था पेंशन','विधवा पेंशन'],'Confirm scheme and state/central jurisdiction on the official scheme source'),
 ('welfare','scholarship','Welfare and Government Schemes','कल्याण और सरकारी योजनाएँ','Scholarships','छात्रवृत्ति',array['scholarship','stipend','छात्रवृत्ति','वजीफा'],'Confirm scheme and education department jurisdiction'),
 ('welfare','public_distribution','Welfare and Government Schemes','कल्याण और सरकारी योजनाएँ','Public distribution and ration','जन वितरण और राशन',array['ration','pds','public distribution','राशन','जन वितरण'],'Confirm state food and civil supplies jurisdiction'),
 ('welfare','welfare_other','Welfare and Government Schemes','कल्याण और सरकारी योजनाएँ','Other welfare benefit','अन्य कल्याण लाभ',array['benefit','subsidy','scheme','लाभ','सब्सिडी','योजना'],'Confirm the relevant scheme department and jurisdiction'),
@@ -45,12 +45,12 @@ alter table public.grievances add column if not exists submitted_at timestamptz;
 alter table public.grievances add column if not exists retention_review_at timestamptz not null default (now() + interval '365 days');
 
 update public.grievances set status='draft' where status not in ('draft','prepared','citizen_submitted','closed');
-do $ begin
+do $$ begin
   if not exists (select 1 from pg_constraint where conname='grievances_status_check_v2') then
     alter table public.grievances add constraint grievances_status_check_v2
     check (status in ('draft','prepared','citizen_submitted','closed'));
   end if;
-end $;
+end $$;
 
 create or replace function public.classify_grievance_server()
 returns trigger language plpgsql security definer set search_path=public as $$
@@ -65,7 +65,11 @@ begin
   for item in select * from public.service_taxonomy where active order by id loop
     score := 0;
     foreach term in array item.keywords loop
-      if position(lower(term) in lower(coalesce(new.description,''))) > 0 then score := score + 1; end if;
+      -- English terms match whole words only (so 'road' does not match 'abroad').
+      -- Hindi terms stay substring matches: regex word boundaries are unreliable with matras.
+      if (term ~ '^[A-Za-z ]+$' and lower(coalesce(new.description,'')) ~ ('\m' || lower(term) || '(s|es|ing|age)?\M'))
+         or (term !~ '^[A-Za-z ]+$' and position(term in coalesce(new.description,'')) > 0)
+      then score := score + 1; end if;
     end loop;
     if score > best_score then best_score := score; best := item; end if;
   end loop;

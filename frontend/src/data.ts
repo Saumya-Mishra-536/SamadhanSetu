@@ -25,7 +25,11 @@ export async function createGrievance(description:string,location:string,languag
   const result=await db.from('grievances').insert({user_id:user.id,description,location,language,consent,complaint_draft:''}).select('*, followups(*)').single()
   if(result.error) throw new Error(result.error.message)
   if(!result.data) throw new Error('Unable to save grievance.')
-  return result.data as unknown as Grievance
+  const saved=result.data as unknown as Grievance
+  // The database trigger classifies the record; the draft is built from that result.
+  const draft=makeDraft(description,location,saved.classification,saved.created_at,language)
+  await saveComplaint(saved.id,draft)
+  return {...saved,complaint_draft:draft}
 }
 export async function listGrievances():Promise<Grievance[]> {const db=requireClient();const result=await db.from('grievances').select('*, followups(*)').order('created_at',{ascending:false});return (unwrap(result) as Grievance[])}
 export async function getGrievance(id:string):Promise<Grievance> {const db=requireClient();const result=await db.from('grievances').select('*, followups(*)').eq('id',id).single();if(result.error)throw new Error(result.error.message);if(!result.data)throw new Error('Grievance not found.');return result.data as unknown as Grievance}
